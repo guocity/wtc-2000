@@ -1,8 +1,17 @@
+import { flagPattern } from "./flags.js";
+import { filterTower } from "./tower.js";
 // Surface looks for the browser version: GLSL ports of the Unreal materials. All textures are the project's own procedural ones.
 const BUST = new URLSearchParams(location.search).get("bust")?.replace(/\D/g, "") || "0"; // test only: a new number makes the browser compile every material afresh
 import * as THREE from "three";
 const HEAD = /* glsl */`
 flat varying vec3 fC; flat varying float fA; flat varying float fS; varying vec2 vP; varying vec3 vL; varying vec3 vWp;
+uniform samplerCube tSkyline;
+// Shift the horizon with the height of the reflector. Take blurred samples
+// for brushed metal and retain the window lights in smoother glazing.
+vec3 skylineReflection(vec3 ray, float lod) {
+  ray.y += (vWp.y - 138.) / 385. * (1. - abs(ray.y));
+  return textureLod(tSkyline, ray, lod).rgb;
+}
 uniform sampler2D tMetal,tGranite,tGrunge,tMarble,tConcrete,tAsphalt,tWater; uniform float uT,uN,uLit,uS;
 uniform mediump sampler2DArray tSc,tSn,tFc,tFn; vec3 gN=vec3(0.,0.,1.);
 struct Surf{vec3 c;float ro;vec3 em;float h;float a;};
@@ -13,15 +22,15 @@ const v3 = c => `vec3(${c.map(x => (+x).toFixed(4)).join(",")})`, f = x => (+x).
 const flat = (c, ro, gr = .2) => `float g=texture2D(tGrunge,vP/2.5).g; return Surf(${v3(c)}*(1.-${f(gr)}*g),${f(ro)},vec3(0.),0.,1.);`;
 const metal = (c, ro, va = .08, dirt = .06) => `vec3 h=h3(vec3(fC.r*611.3+fS*97.1,fC.g*523.7+fS*311.9,fC.b*401.1)); float st=texture2D(tMetal,vP/5.5).g, sm=texture2D(tMetal,vP/.9).b;
  vec3 c=${v3(c)}*(1.+(h.y-.5)*${f(va * 1.4)})*(1.-${f(dirt)}*.8*sat(st*1.4-.45)); return Surf(c*mix(vec3(1.012,1.,.985),vec3(.985,1.,1.015),h.z),sat(${f(ro)}+(h.x-.5)*${f(va)}+(st-.5)*${f(dirt)}+(sm-.5)*.03),vec3(0.),0.,1.);`;
-const OFFICE = `vec3 lit3(float i,float v,float fx,vec3 a,vec3 pane){vec3 fl=h3(a*vec3(97.,71.,53.)+3.); float zone=floor((i+fl.x*9.)/(4.+floor(fl.y*9.))); vec3 z=h3(vec3(zone*5.1+2.,a.x*331.+a.y*73.,a.z*57.+11.)); float p=uLit*(fl.z>.80?1.7:fl.z<.34?.35:1.); float tube=smoothstep(.80,.86,v)*step(.18,fx)*step(fx,.82); return step(z.x,p)*(.30+.55*v+1.5*tube)*(.75+.5*pane.y)*mix(vec3(1.,.82,.52),vec3(.88,1.,.92),step(.55,z.y));}
+const OFFICE = `vec3 lit3(float i,float v,float fx,vec3 a,vec3 pane){vec3 fl=h3(a*vec3(97.,71.,53.)+3.); float zone=floor((i+fl.x*9.)/(4.+floor(fl.y*9.))); vec3 z=h3(vec3(zone*5.1+2.,a.x*331.+a.y*73.,a.z*57.+11.)); float p=uLit*(fl.z>.80?1.7:fl.z<.34?.35:1.); float tube=smoothstep(.80,.86,v)*step(.18,fx)*step(fx,.82); return step(z.x,p)*(.38+.66*v+1.55*tube)*(.61+.78*pane.y)*mix(vec3(1.,.73,.40),vec3(.79,.92,1.),step(.55,z.y));}
 `;
 const skin = (c, ro, k = 1) => `float fl=floor(vWp.y/3.6576),k3=floor((vP.x+91.44)/3.048); vec3 u3=h3(vec3(k3*7.1+3.,floor((fl+mod(k3,3.))/3.)*5.3+11.,19.)),h=h3(vec3(fC.r*611.3+fS*97.1,fC.g*523.7+fS*311.9,fC.b*401.1)); float fw=fwm(vP),nr=sat(1.3-fw*18.); float st=texture2D(tMetal,vP*vec2(2.2,.16)).g,fi=texture2D(tMetal,vP*vec2(9.,.5)).r; vec3 D=texture2D(tGrunge,vP*vec2(1.3,.045)).rgb;
  float v=fract((vWp.y-.343)/3.6576),un=smoothstep(.55,1.,v)*smoothstep(.45,.8,D.g),run=smoothstep(.5,.85,D.r)*(.35+.65*v); vec3 c=${v3(c)}*(1.+(h.y-.5)*.07+(u3.z-.5)*.09)*(1.-.10*nr*(fi-.45))*(1.-.20*un-.13*run);
  return Surf(c*mix(vec3(1.015,1.,.975),vec3(.98,1.,1.02),u3.x),sat(${f(ro)}+(h.x-.5)*.07+(u3.x-.5)*.05+(st-.5)*.10*nr+un*.10),vec3(0.),(sin(vP.y*1.9+h.x*40.)*.0045+sin(vP.y*4.3+h.y*31.)*.0012+((h.y-.5)*.02+(u3.y-.5)*.014)*vP.x+st*.0006*nr)*${f(k)},1.);`;
-const window_ = (cu, v0, v1, g, b) => `vec2 u=vec2(vP.x/${f(cu)}+.0001,(vP.y-${f(v0)})/${f(v1 - v0)}); float i=floor(u.x); vec3 h=h3(vec3(i*7.13+31.,fC.r*517.+fS*97.,fC.g*311.+fS*41.)), g=h3(vec3(floor(i/6.)*3.7+9.,fC.b*217.+fS*57.,5.));
+const window_ = (cu, v0, v1, g, b, roughness = .06) => `vec2 u=vec2(vP.x/${f(cu)}+.0001,(vP.y-${f(v0)})/${f(v1 - v0)}); float i=floor(u.x); vec3 h=h3(vec3(i*7.13+31.,fC.r*517.+fS*97.,fC.g*311.+fS*41.)), g=h3(vec3(floor(i/6.)*3.7+9.,fC.b*217.+fS*57.,5.));
  float drop=h.x<.6?0.:.12+floor(h.y*4.)*.16; if(g.x>.7) drop=.12+floor(g.y*4.)*.16; float fy=max(fwidth(u.y),1e-4), b=sat((u.y-(1.-drop))/fy+.5)*step(.01,drop); float sl=fwidth(u.x)*9.<.5?.86+.14*step(.35,fract(u.x*9.)):.95;
  vec3 room=${v3(g)}*(.6+h.z*1.6)*(1.+1.4*smoothstep(.55,1.,u.y)); float lit=(1.-b)*step(.55,g.z)*smoothstep(.9,.97,u.y)*step(.25,fract(u.x))*step(fract(u.x),.75);
- return Surf(mix(room,${v3(b)}*sl*(.7+.5*h.z),b),.06,lit*vec3(1.,.95,.82)*.35*(1.-uN)+uN*.42*lit3(i,sat(u.y),fract(u.x),vec3(fC.b,fS,fC.r),h)*mix(vec3(1.),vec3(.55,.47,.36),b),0.,1.);`;
+ return Surf(mix(room,${v3(b)}*sl*(.7+.5*h.z),b),${f(roughness)},lit*vec3(1.,.95,.82)*.35*(1.-uN)+uN*.72*lit3(i,sat(u.y),fract(u.x),vec3(fC.b,fS,fC.r),h)*mix(vec3(1.),vec3(.55,.47,.36),b),0.,1.);`;
 const slab = (c, t, size, sx, sy, ro, va = .12, jo = .004, bond = 0, jd = .45, bump = .5, gr = .25) => `vec2 p=vP/vec2(${f(sx)},${f(sy)}); p.x+=fract(floor(p.y)*.5)*${f(bond)}; vec3 h=h3(vec3(floor(p)+500.,7.)); vec2 q=min(fract(p),1.-fract(p))*vec2(${f(sx)},${f(sy)}); float d=min(q.x,q.y),fw=fwm(vP);
  vec3 X=texture2D(t${t},vP/${f(size)}+h.xy*3.7).rgb, G=texture2D(tGrunge,vP/9.).rgb; float j=sat((${f(jo)}-d)/fw+.5)*sat(2.6*${f(jo)}/fw); vec3 c=X*${v3(c)}*(1.+(h.x-.5)*${f(va * 2)})*(1.-${f(gr)}*sat(G.r*1.5-.5));
  return Surf(mix(c,c*${f(jd)},j),sat(mix(${f(ro)}+(h.y-.5)*.08+(G.g-.5)*.15,.8,j)),vec3(0.),X.g*${f(bump * .002)}-j*.002,1.);`;
@@ -32,16 +41,44 @@ const paving = (cx, cy, pk) => `vec2 p=vP/.3048-vec2(${f(cx)},${f(cy)}); float r
 const ctx = (c, wf, hf, zone, share, lum) => `vec3 b=h3(fC*vec3(611.,523.,401.)+3.); float cw=mix(1.5,2.7,b.x); vec2 q=vec2(vP.x+.0001,vP.y/3.9624),i=floor(q),k=fract(q),aa=fwidth(q)+1e-4; vec2 lo=vec2((1.-${f(wf)})*.5,.24),hi=vec2((1.+${f(wf)})*.5,.24+${f(hf)}),k2=clamp((k-lo)/aa+.5,0.,1.)*clamp((hi-k)/aa+.5,0.,1.); float win=k2.x*k2.y; vec2 g=(k-lo)/(hi-lo); vec3 h=h3(vec3(i+300.,b.y*90.));
  float shade=1.-.65*smoothstep(.80,.92,g.y)-.25*smoothstep(.9,1.,1.-g.x),fr=max(step(abs(g.y-.5),.025),step(abs(g.x-.5),.02)),drop=h.x<.4?0.:h.y*.8,bl=step(1.-drop,g.y); vec3 gl=mix(vec3(.02,.024,.028)*(.6+h.z),vec3(.30,.28,.24),bl*.8); gl=mix(gl,${v3(c)}*.5,fr*.8)*shade; vec3 G=texture2D(tGrunge,vP/vec2(31./cw,31.)).rgb;
  vec3 w=${v3(c)}*(.72+.5*b.z)*(.82+.3*G.r)*(1.-.25*G.g); w*=1.+.25*sat((.03-abs(k.y-.2))/aa.y+.5); w*=1.+.14*step(fract((i.y+1.)/mix(6.,12.,b.y)),.09); float occ=h3(vec3(floor((i.x+b.z*7.)/${f(zone)}),i.y*3.1+b.x*77.,b.y*50.+9.)).x; vec3 em=uN*step(occ,uLit*${f(share)})*step(.12,h.z)*win*shade*(1.-fr*.7)*(bl>.5?.5:1.)*mix(vec3(1.,.68,.33),vec3(1.,.90,.68),step(.5,b.x*.6+h.x*.4))*${f(lum)}*(.6+.7*h.y)+uN*step(i.y,0.)*step(-.5,i.y)*win*step(.35,h.x)*vec3(1.,.74,.42)*.6; win=mix(win,${f(wf * hf)},sat(max(aa.x,aa.y)*1.6-.6)); return Surf(mix(w,gl,win),mix(.85,.12,win),em,0.,1.);`;
-const WATER = `float r=length(vP)/.3048,fall=smoothstep(9.8,12.5,r)*(1.-smoothstep(21.,24.,r)),spl=smoothstep(16.,21.,r)*(1.-smoothstep(23.,34.,r)),film=smoothstep(30.,40.,r),an=atan(vP.x,-vP.y)/6.2831853;
- vec3 A=texture2D(tGrunge,vec2(an*16.,length(vP)/40.-uT*.10)).rgb,B=texture2D(tGrunge,vec2(an*9.,length(vP)/22.-uT*.07)).rgb; float n=texture2D(tWater,vec2(an*14.,length(vP)/13.-uT*.16)).r+texture2D(tWater,vec2(an*9.,length(vP)/21.-uT*.11)).g; float lace=smoothstep(.52,.62,B.g)*smoothstep(.38,.55,A.r);
- float foam=sat(fall*(.08+.85*smoothstep(.42,.72,A.g))+spl*(.22*smoothstep(.5,.8,B.r)+.95*lace)+.22*lace*(1.-film)); return Surf(mix(vec3(.012,.014,.016),vec3(.60,.63,.65),foam),mix(.05,.55,foam),vec3(0.),n*mix(.02,.006,film),1.);`;
+// Water.webp encodes tangent-space normals. Turn them into radial and cross-flow
+// slopes, preserving ripples even when the stone bump detail has faded out.
+const WATER = /* glsl */`
+  float radius = length(vP), r = radius / .3048;
+  vec2 radial = vP / max(radius, .001), across = vec2(-radial.y, radial.x);
+  float a = atan(vP.x, -vP.y) / 6.2831853;
+  float cascade = smoothstep(9.8, 13., r) * (1. - smoothstep(20., 25., r));
+  float splash = smoothstep(16., 21., r) * (1. - smoothstep(23., 34., r));
+  vec2 flow = vec2(a * 12., radius / 3. - uT * .24);
+  vec2 waves = texture2D(tWater, flow).rg * 2. - 1.;
+  vec2 crossWaves = texture2D(tWater, vP / 2.2 + uT * vec2(.043, -.072)).rg * 2. - 1.;
+  vec2 streak = texture2D(tGrunge, vec2(a * 17., radius / 6. - uT * .12)).rg;
+  float froth = texture2D(tGrunge, flow * vec2(2., 1.4) + waves * .12).g;
+  float turbulence = cascade + .65 * splash;
+  float ring = sin(radius * 33. - uT * 11. + streak.r * 9.) * .027;
+  vec2 slope = radial * (waves.y * .6 + ring) + across * waves.x * .42;
+  gN = vec3((slope + crossWaves * .32) * (.42 + turbulence), 1.);
+  float foam = smoothstep(.34,.72, .58 * streak.g + .42 * froth + .24 * length(waves));
+  foam = sat(cascade * (.1 + .78 * foam) + splash * foam * froth);
+  vec3 water = mix(vec3(.009,.022,.026), vec3(.56,.65,.69), foam);
+  return Surf(water, .075 + foam * .38, vec3(0.), 0., 1.);`;
+
+// Sample in the sculpture's own coordinates so the tarnish turns with it.
+const bronze = /* glsl */`
+  vec2 p = vL.xy + vL.zy * vec2(.67, .23);
+  vec3 grain = texture2D(tMetal, p * vec2(.7,.32)).rgb;
+  float stain = texture2D(tGrunge, vL.zy * .43 + vL.xy * .31).r;
+  float oxide = smoothstep(.43,.82, stain * .67 + grain.g * .33);
+  vec3 color = mix(vec3(.55,.318,.118), vec3(.285,.174,.082), oxide);
+  color *= .78 + .44 * grain.b;
+  return Surf(color, .22 + .11 * oxide + .065 * (grain.b - .5), vec3(0.), 0., 1.);`;
 // name: [body, metalness, options]
 const glow = (d, n) => `return Surf(vec3(.8),.5,mix(${v3(d)},${v3(n)},uN),0.,1.);`, wood = k => `float A=texture2D(tGrunge,vP*vec2(2.6,.14)).r,B=texture2D(tMetal,vP*vec2(6.,.4)).g; return Surf(mix(vec3(.13,.052,.022),vec3(.34,.165,.075),sat(A*.8+B*.45-.1))*${f(k)},.3,vec3(0.),0.,1.);`;
 const T = {
-  Aluminium: [skin([.80, .795, .785], .30), .82], BasePanel: [metal([.79, .775, .74], .46, .04, .05), .35], BaseSteel: [metal([.36, .345, .33], .19, .06, .05), 1], SpandrelMetal: [metal([.27, .265, .255], .38, .1, .08), .7],
-  BrushedSteel: [metal([.64, .64, .65], .24), 1], HotelMetal: [metal([.60, .595, .575], .36, .05, .05), .6], BronzeMetal: [metal([.026, .025, .0245], .34, .06, .06), .35], StandInBronze: [metal([.56, .36, .155], .34, .04, .1), 1], BronzePole: [metal([.20, .145, .10], .34, .05, .1), 1], DarkMetal: [metal([.05, .05, .053], .38), .6],
-  TowerGlass: [window_(1.016, .343, 2.68, [.020, .022, .020], [.21, .20, .175]), 0], DarkGlass: [window_(1, 0, 1, [.016, .017, .017], [.24, .23, .21]), 0, { uv: 1 }],
-  AlumReveal: [`float i=floor(vP.x/1.016+.0001),k=fract(vP.x/1.016); k=min(k,1.-k); vec3 h=h3(vec3(i*7.13+31.,fC.r*517.+fS*97.,fC.g*311.+fS*41.)); float w=(vP.y-.343)/2.337,up=smoothstep(-.05,.12,w)*(1.-smoothstep(.95,1.2,w)),fa=mix(1.,.22,sat((k-.1825)/.15)); return Surf(vec3(.80,.795,.785)*(1.+(h.y-.5)*.07),.36,uN*.42*.75*fa*up*lit3(i,.83,.5,vec3(fC.b,fS,fC.r),h),0.,1.);`, .8, { uv: 1 }],
+  Aluminium: [skin([.80, .795, .785], .39), .82], BasePanel: [metal([.79, .775, .74], .55, .04, .05), .35], BaseSteel: [metal([.36, .345, .33], .36, .06, .05), 1], SpandrelMetal: [metal([.27, .265, .255], .38, .1, .08), .7],
+  BrushedSteel: [metal([.64, .64, .65], .24), 1], HotelMetal: [metal([.60, .595, .575], .36, .05, .05), .6], BronzeMetal: [metal([.036, .033, .030], .68, .09, .04), .26], StandInBronze: [metal([.56, .36, .155], .34, .04, .1), 1], BronzePole: [metal([.20, .145, .10], .34, .05, .1), 1], DarkMetal: [metal([.05, .05, .053], .38), .6],
+  TowerGlass: [window_(1.016, .343, 2.68, [.020, .022, .020], [.21, .20, .175]), 0], DarkGlass: [window_(1, 0, 1, [.016, .017, .017], [.24, .23, .21], .17), 0, { uv: 1 }],
+  AlumReveal: [`float i=floor(vP.x/1.016+.0001),k=fract(vP.x/1.016); k=min(k,1.-k); vec3 h=h3(vec3(i*7.13+31.,fC.r*517.+fS*97.,fC.g*311.+fS*41.)); float w=(vP.y-.343)/2.337,up=smoothstep(-.05,.12,w)*(1.-smoothstep(.95,1.2,w)),fa=mix(1.,.22,sat((k-.1825)/.15)); return Surf(vec3(.80,.795,.785)*(1.+(h.y-.5)*.07),.36,uN*.52*.75*fa*up*lit3(i,.83,.5,vec3(fC.b,fS,fC.r),h),0.,1.);`, .8, { uv: 1 }],
   PlazaPaving: [paving(209.555, 160.36, 1), 0], RingPaving: [paving(0, 0, 0), 0],
   PlazaStone: [slab([.72, .70, .66], "Granite", .9, 1.52, .914, .55, .1, .004, .5), 0], PlanterStone: [slab([.70, .69, .665], "Granite", .6, 1.83, 9.7, .42, .04), 0], Sidewalk: [slab([.47, .465, .445], "Concrete", 3.1, 1.524, 1.524, .8, .12, .007, 0, .4), 0], Curb: [slab([.42, .415, .40], "Granite", .8, 1.83, 50, .7, .1, .006), 0],
   RedMarble: [slab([.46, .105, .06], "Marble", 1.7, 1.22, 2.2, .12, .05, .0025, 0, .75, .05, .1), 0], RedGranite: [slab([.44, .205, .16], "Granite", .7, 1.5, 1, .3, .08, .003), 0], DarkGranite: [slab([.055, .055, .058], "Granite", .7, 1.52, 1.52, .12, .08, .003, 0, .4, .1, .1), 0], LobbyFloor: [slab([.70, .68, .64], "Marble", 2.3, .762, .762, .16, .07, .0025, 0, .6, .02, .08), 0], Marble: [slab([.86, .855, .84], "Marble", 4.6, .914, 2.44, .16, .05, .0025, 0, .55, .02, .04), 0],
@@ -50,7 +87,7 @@ const T = {
   Water: [WATER, 0], Bark: [`float X=texture2D(tGranite,vP*vec2(4.,.7)).r; return Surf(vec3(.20,.165,.13)*(.5+.6*X),.9,vec3(0.),X*.004,1.);`, 0],
   LampShade: [`vec2 g=abs(fract(vP*24.)-.5); float w=smoothstep(.30,.36,max(g.x,g.y)); w=mix(w,.45,sat(fwm(vP)*24.)); return Surf(mix(vec3(.20,.135,.10),vec3(.42,.31,.235),w),.45,uN*mix(vec3(2.1,1.15,.46),vec3(.75,.4,.15),w),0.,1.);`, 0],
   LightPanel: [glow([2.2, 2.1, 2], [2.0, 1.75, 1.35]), 0], Chandelier: [glow([3.2, 3, 2.6], [3.0, 2.3, 1.35]), 0], LampGlow: [glow([.3, .3, .28], [5, 2.9, 1.1]), 0], SconceGlow: [glow([1.9, 1.6, 1.1], [2.2, 1.5, .8]), 0], HotelDownlight: [glow([2.6, 2.4, 2], [2.8, 2.2, 1.4]), 0], HotelGlowPanel: [glow([.7, .52, .3], [.9, .6, .28]), 0], BeaconRed: [glow([.6, .02, .02], [6, .12, .06]), 0], LensGreen: [glow([.05, .7, .35], [.12, 2.2, 1.1]), 0],
-  SphereBronze: [metal([.60, .40, .185], .25, .02, .03), 1], SpherePatina: [metal([.105, .088, .068], .36, .1, .16), .85], Brass: [metal([.72, .50, .20], .2, .03, .05), 1], Bronze2: [metal([.33, .24, .17], .16, .02, .03), 1],
+  SphereBronze: [bronze, .94], SpherePatina: [metal([.105, .088, .068], .36, .1, .16), .85], Brass: [metal([.72, .50, .20], .2, .03, .05), 1], Bronze2: [metal([.33, .24, .17], .16, .02, .03), 1],
   HotelPanel: [`vec2 q=vec2(vP.x*2.,vP.y),k=fract(q),w=max(fwidth(q),vec2(1e-4)); vec3 h=h3(vec3(floor(q.x)*3.3+7.,fC.r*411.,fC.g*233.)); float j=sat(sat((.010-min(k.x,1.-k.x))/w.x+.5)*sat(.05/w.x)+sat((.012-min(k.y,1.-k.y))/w.y+.5)*sat(.05/w.y)); return Surf(vec3(.70,.685,.65)*(1.+(h.y-.5)*.09)*(1.-.75*j),sat(.30+(h.x-.5)*.07+j*.4),vec3(0.),(h.y-.5)*.02*k.x,1.);`, .7, { uv: 1 }],
   HotelGlass: [`float i=floor(vP.x),x=fract(vP.x),fw=max(fwidth(vP.x),1e-4); vec3 h=h3(vec3(i*7.13+31.,fC.r*517.,fC.g*311.)); float dk=step(x,.36),ed=min(min(abs(x-.012),abs(x-.36)),min(abs(x-.68),abs(x-.99))),fy=max(fwidth(vP.y),1e-4),mu=max(sat((.014-ed)/fw+.5)*sat(.05/fw),sat((.013-abs(vP.y-.25))/fy+.5)*sat(.05/fy)*step(.36,x)),sl=sat((.25-vP.y)/fy+.5),cu=step(h.x,.62)*step(abs(x-.18),.17)*step(h.y*.17,abs(x-.18)); vec3 c=dk>.5?mix(vec3(.19,.225,.25),vec3(.38,.35,.30),cu*.4):vec3(.27,.32,.35)*(.9+.2*h.z); c=mix(c,vec3(.55,.54,.51),mu);
  return Surf(c,mix(.07,.35,mu),uN*step(h.z,uLit*.75+.05)*(1.-mu)*(dk>.5?1.:.10)*vec3(1.,.66,.32)*(cu>.5?.35:.75)*(.55+.6*vP.y),0.,1.);`, .74, { uv: 1 }],
@@ -93,7 +130,7 @@ const snowy = ([k, w]) => `if(uS>.003){ float up_=smoothstep(.35,.85,inverseTran
  vec3 sx=texture(tSc,vec3(w_/2.1,${SI.scans.Snow006.i}.)).rgb,s1=texture(tSn,vec3(w_/2.1,${SI.scans.Snow006.i}.)).rgb,s2=texture(tSn,vec3(vec2(w_.x*.8-w_.y*.6,w_.x*.6+w_.y*.8)/7.6,${SI.scans.Snow006.i}.)).rgb; vec2 fq=vec2(w_.x*.92-w_.y*.39,w_.x*.39+w_.y*.92)/2.3; vec3 fn=texture(tSn,vec3(fq,${SI.scans.Footsteps004.i}.)).rgb,fc_=texture(tSc,vec3(fq,${SI.scans.Footsteps004.i}.)).rgb;
  float path=1.-smoothstep(.40,.56,n_),press=path*${w < .6 ? "1." : "0."},cov=sat(uS*up_*tw_*${f(k)}*mix(${f(w)},1.,smoothstep(.36,.60,n_))*(.80+.80*sx.g+.25*(g3.r-.5))); vec3 gx_=h3(vec3(floor(w_/.0055)+300.,7.)); float spark=step(.9965,gx_.x)*sat(1.6-ds/14.)*(1.-press);
  vec2 sn=((s1.xy*2.-1.)*.9+(s2.xy*2.-1.)*.7)*sat(1.5-ds/40.); sn=mix(sn,(fn.xy*2.-1.)*1.5*sat(1.5-ds/25.)+sn*.5,press); gN=mix(gN,vec3(sn,1.),sat(cov*1.2)); vec3 c_=vec3(.80,.835,.885)*(.90+.10*g3.g)*mix(1.,sat(sx.g*4.),.5); c_=mix(c_,c_*.80*mix(.72,1.,sat(fc_.g*4.2)),press*.8); S_.c=mix(S_.c*mix(1.,.62,uS*up_*tw_*.8*(1.-cov)),c_+spark*.2,cov); S_.ro=mix(mix(S_.ro,mix(.80,.52,press*.6),cov),.12,spark*cov); S_.h*=1.-cov; S_.em*=1.-cov; }`;
-export const uniforms = { uT: { value: 0 }, uN: { value: 0 }, uLit: { value: .5 }, uS: { value: 0 }, uSh: { value: .38 }, uL: { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uH: { value: new THREE.Vector4() }, uHd: { value: new THREE.Vector2() } };
+export const uniforms = { tSkyline: { value: null }, uProbe: { value: new THREE.Vector3(64, 18, -30) }, uT: { value: 0 }, uN: { value: 0 }, uLit: { value: .5 }, uS: { value: 0 }, uSh: { value: .22 }, uL: { value: Array.from({ length: 16 }, () => new THREE.Vector4(0, -999, 0, 0)) }, uH: { value: new THREE.Vector4() }, uHd: { value: new THREE.Vector2() } };
 // scanned surfaces (CC0, ambientCG): layers of one picture strip become one array texture. looks.json says which surface uses which scan
 let LK = {}, SI = {};
 async function strip(url, size, srgb, aniso) {
@@ -103,15 +140,71 @@ async function strip(url, size, srgb, aniso) {
 }
 const FAC = (i, F) => { const w = F.wall, lw = .2126 * w[0] + .7152 * w[1] + .0722 * w[2], dark = i === 5 || i === 9; return `vec3 X=texture(tFc,vec3(u.x,1.-u.y,${i}.)).rgb,Q=texture(tFn,vec3(u.x,1.-u.y,${i}.)).rgb; vec2 un=u*vec2(${F.nx}.,${F.ny}.),i=floor(un); float gl=sat(1.-Q.b*2.2),wl=sat((Q.b-.7)*4.),lum=dot(X,vec3(.2126,.7152,.0722)); vec3 h=h3(vec3(i.x*1.7+K.r*911.,i.y*2.3+K.g*733.,K.b*517.)),z=h3(vec3(floor(i.x/4.)*3.1+K.g*311.,i.y*5.3+K.r*97.,K.b*211.));
  vec3 wall=K*mix(X/${v3(w)},vec3(lum/${f(lw)}),.45),c=mix(${dark ? "X*mix(vec3(1.),K*3.2,.5)" : `mix(X,K*lum/${f(lw)},.35)`},wall,wl*${dark ? "0." : "1."}); c=mix(c,mix(X,vec3(.022,.028,.033),.45)*(.7+.6*h.x),gl);
- float fa=sat(max(fwidth(un.x),fwidth(un.y))*1.6-.4),on=mix(step(mix(h.y,z.x,.55),uLit*.40),uLit*.40,fa); vec3 em=uN*gl*on*mix(vec3(1.,.68,.36),vec3(.9,.95,1.),step(.72,z.z)*(1.-fa))*.55*(.45+1.1*h.z)*(.5+sat(lum*3.)); vec3 nn=vec3((Q.rg*2.-1.)*(1.-fa*.7)+(gl>.5?(h.xy-.5)*.02:vec2(0.)),1.);`; };
+
+ // Assign whole panes to lit suites. The coordinates continue across texture
+ // repeats so lights stay on the same floor even where buildings step back.
+ vec3 suite=h3(vec3(floor((i.x+3.*K.b)/3.),i.y,K.r*113.+K.g*231.+K.b*59.));
+ float fa=sat(max(fwidth(un.x),fwidth(un.y))*1.6-.4);
+ float chance=uLit*(.37+.38*z.y);
+ float on=mix(step(suite.x,chance)*step(.14,h.y),chance*.86,fa);
+ vec3 lamp=mix(vec3(1.,.62,.29),vec3(.68,.85,1.),step(.62,suite.z));
+ float ceiling=mix(.44+smoothstep(.56,.86,fract(un.y)),.76,fa);
+ float frame=smoothstep(.015,.095,min(fract(un.y),1.-fract(un.y)));
+ ceiling*=mix(.17+.83*frame,.92,fa);
+ vec3 em=uN*gl*on*lamp*ceiling*(.12+1.05*suite.y)*(.45+.67*h.z);
+ vec3 nn=vec3((Q.rg*2.-1.)*(1.-fa*.7)+(gl>.5?(h.xy-.5)*.02:vec2(0.)),1.);`; };
 export const facade = i => FAC(i, SI.fac[i]);
 const FW = "float fwm2(vec2 p){return max(max(length(dFdx(p)),length(dFdy(p))),1e-5);}";
 const lookBody = (n, v) => `vec2 p=vP,q=vec2(vP.x,-vP.y)/${f(v.tile)}; vec3 C=${v3(v.c)}; ${v.pat} vec3 X_=texture(tSc,vec3(q,${SI.scans[v.scan].i}.)).rgb,N_=texture(tSn,vec3(q,${SI.scans[v.scan].i}.)).rgb,G_=texture2D(tGrunge,vP/3.3).rgb; gN=vec3((N_.rg*2.-1.)*${f(v.nk)},1.); return Surf(clamp(C*max(1.+(X_*4.-1.)*${f(v.k)},.03)*(1.05-.10*G_.g)*(1.03-.06*G_.r),0.,1.),sat(mix(${f(v.r0)},${f(v.r1)},N_.b)+(G_.g-.5)*.08),vec3(0.),0.,1.);`;
 const GRAIN = { CityTrim: ["Concrete034", 2.4, .9, .6, 1, 1.1], CityRoof: ["Concrete034", 5.5, 1.2, .85, 1, 1.4], CityTank: ["Wood051", 1.6, 1, .8, 1, .9] };
 function scanLooks() {
   for (const n in LK) T[n] = [lookBody(n, LK[n]), LK[n].metal, {}];
-  SI.fac.forEach((F, i) => { T["CityF" + i] = [`vec2 u=vP; vec3 K=fC; ${FAC(i, F)} vec3 G=texture2D(tGrunge,u*vec2(.31,.23)).rgb; c*=(.86+.28*G.r)*(1.-.22*sat(texture2D(tGrunge,u*vec2(2.1,.35)).g*1.6-.6)*(1.-gl)); gN=nn; return Surf(clamp(c,0.,1.),mix(mix(.45,.88,wl),.10,gl),em,0.,1.);`, 0, { uv: 1 }]; });
+  SI.fac.forEach((F, i) => { T["CityF" + i] = [`vec2 u=vP; vec3 K=fC; ${FAC(i, F)} vec3 G=texture2D(tGrunge,u*vec2(.31,.23)).rgb; c*=(.86+.28*G.r)*(1.-.22*sat(texture2D(tGrunge,u*vec2(2.1,.35)).g*1.6-.6)*(1.-gl)); gN=nn;
+ // Keep spandrels opaque. The reflected skyline grows stronger at grazing angles.
+ vec3 V=normalize(vWp-cameraPosition), N=normalize(cross(dFdx(vWp),dFdy(vWp)));
+ vec3 ray=reflect(V,N);
+ ray.xz+=(h.xy-.5)*.016;
+ float fresnel=.17+.5*pow(1.-sat(dot(-V,N)),4.);
+ vec3 reflection=skylineReflection(ray,1.35+fa*1.8);
+ // Tinted curtain walls pick up the sky above neighbouring rooflines.
+ float exposed=smoothstep(35.,195.,vWp.y);
+ c*=mix(.58,1.,exposed)*(1.-gl*.69);
+ ${i === 9 ? `
+ vec2 cell=fract(un), pix=max(fwidth(un),vec2(.001));
+ vec2 trim=clamp((min(cell,1.-cell)-vec2(.054,.07))/pix+.5,0.,1.);
+ float pane=trim.x*trim.y;
+ float band=smoothstep(.18,.28,cell.y);
+ float transmission=mix(.31,1.,pane)*(.61+.39*band);
+ fresnel*=transmission*mix(.83,1.68,exposed);
+ c*=transmission;
+ em*=transmission;
+ ` : ""}
+ em+=gl*reflection*fresnel*mix(1.,1.65,uN);
+ em+=uN*(vec3(.003,.006,.013)+vec3(.102,.038,.009)*exp(-max(vWp.y,0.)*.046));
+ return Surf(clamp(c,0.,1.),mix(mix(.45,.88,wl),.12,gl),em,0.,1.);`, 0, { uv: 1 }]; });
   for (const n in GRAIN) { const [sc, t, nk, r0, r1, k] = GRAIN[n], i = SI.scans[sc].i; T[n] = [`vec2 q=vec2(vP.x,-vP.y)/${f(t)}; vec3 X_=texture(tSc,vec3(q,${i}.)).rgb,N_=texture(tSn,vec3(q,${i}.)).rgb,G_=texture2D(tGrunge,vP/9.).rgb; gN=vec3((N_.rg*2.-1.)*${f(nk)},1.); return Surf(clamp(fC*max(1.+(X_*4.-1.)*${f(k)},.05)*(.72+.5*G_.r)*(1.-.3*sat(G_.g*1.6-.6)),0.,1.),mix(${f(r0)},${f(r1)},N_.b),vec3(0.),0.,1.);`, 0, { uv: 1 }]; }
+  // The copper crowns use CityTrim too. Keep the authored seams and UVs
+  // from city_extras.py, with darker patina in the folds between sheets.
+  T.CityTrim[0] = `
+    if(fC.g>fC.r*1.45 && fC.g>fC.b && vWp.y>100.) {
+      vec2 q=vP*vec2(22./9.,4./30.);
+      vec2 pix=max(fwidth(q),vec2(.001));
+      vec2 seam=clamp((vec2(.044,.026)-abs(fract(q+.5)-.5))/pix+.5,0.,1.);
+      float fold=max(seam.x,seam.y*.66);
+      float patina=texture2D(tGrunge,vWp.xy*.034+vWp.zy*.071).g;
+      vec3 copper=fC*vec3(.44,.56,.61)*(.73+patina*.51)*(1.-.48*fold);
+      return Surf(copper,.57+.2*fold,vec3(0.),0.,1.);
+    }
+    ${T.CityTrim[0]}`;
+  T.PlazaFlag = [`
+    vec2 q = vP * vec2(3.3528,1.76784);
+    vec3 uvw = vec3(q / .55, ${SI.scans.Fabric036.i}.);
+    float weave = texture(tSc, uvw).g;
+    gN = vec3((texture(tSn, uvw).rg * 2. - 1.) * .52, 1.);
+    vec3 printColor = texture2D(tFlag, vP).rgb;
+    return Surf(printColor * clamp(.43 + weave * 2.,.42,1.13),.96,vec3(0.),0.,1.);
+  `, 0, { uv: 1, double: true }];
+  uniforms.tFlag = { value: flagPattern() };
   T.CityShop = [`vec3 h=h3(vec3(floor(vP.x)*3.1+fC.r*733.,fC.g*511.,fC.b*97.+4.)); vec2 k=vec2(fract(vP.x),sat(vP.y)); vec3 G=texture2D(tGrunge,vP*vec2(.8,.9)).rgb; vec3 d=mix(vec3(.03,.028,.026),vec3(.30,.24,.17)*(.4+.8*G.r),.35*smoothstep(.9,.2,k.y)*(.4+h.x)); float m=sat(step(abs(k.x-.5),.008)+step(abs(k.y-.72),.012)); return Surf(mix(d,vec3(.05),m),mix(.06,.4,m),uN*(1.-m)*step(.3,h.y)*mix(vec3(1.,.68,.36),vec3(1.,.92,.78),h.z)*(.35+.9*smoothstep(.2,1.,k.y))*(.5+G.g),0.,1.);`, 0, { uv: 1 }];
 }
 export async function loadTextures(maxAniso) {
@@ -131,8 +224,9 @@ const ROOM = dim => `{vec3 normalWorld_=inverseTransformDirection(normal,viewMat
  float lo=step(-42.9,hs)*step(hs,74.)*step(.1,ht)*step(ht,56.)*step(-.1,y)*step(y,6.6)*(1.-ins),up=step(2.3,hs)*step(hs,58.1)*step(.02,ht)*step(ht,18.05)*step(6.6,y)*step(y,10.56),gr=step(15.2,hs)*step(hs,31.4)*step(18.05,ht)*step(ht,31.)*step(6.6,y)*step(y,12.3); float ha=step(33.9,hs)*step(hs,38.3)*step(17.,ht)*step(ht,22.2)*step(-.1,y)*step(y,10.56); lo=max(lo,ha*step(y,6.6)); lo=max(lo,step(55.2,hs)*step(hs,67.6)*step(-1.78-.06*max(hs-59.,0.),ht)*step(ht,.11)*step(-.1,y)*step(y,4.8)); up=max(up,ha*step(6.6,y)); float hot=max(lo,up);
  k*=mix(1.,lo>.5?.16:.30,hot)*mix(1.,.8,gr); reflectedLight.indirectDiffuse*=k; reflectedLight.indirectSpecular*=k;
  float dn=.55+.45*normalWorld_.y; vec3 room=(off_*vec3(.84,.82,.75)*mix(1.,.62,uN)+din*mix(vec3(.88,.68,.46),vec3(.36,.24,.15),bar_)*mix(1.,.6,uN)+max(dek,well)*vec3(.60,.64,.68)*mix(1.,.38,uN))*(.7+.3*dn)*(1.+.30*normalWorld_.x+.22*normalWorld_.z)+low_*vec3(1.0,.95,.86)*mix(1.,.66,uN)*(.7+.3*dn)*(1.+.12*normalWorld_.x+.10*normalWorld_.z)+hot*vec3(1.05,.86,.62)*(.75+.25*dn)+gr*uN*vec3(.42,.31,.19)+ins*uN*vec3(.62,.49,.32)+ins*(1.-uN)*vec3(.60,.58,.53)*(.75+.25*dn);
- if(uN>.01){ vec2 da=max(a-31.6,0.),db=max(b-31.6,0.); float d1=min(length(da),length(db)); room+=uN*(1.-ins)*exp(-d1*.19)*exp(-max(y-9.,0.)*.12)*vec3(.50,.36,.20)*(.45+.55*dn)*step(-.2,y);
-  for(int i=0;i<16;i++){ vec4 L=uL[i]; if(L.y<-900.) break; vec3 q=L.xyz-vWp; float d2=dot(q,q); if(d2>1300.) continue; float w=sat(1.-d2/1300.); room+=w*w*max(dot(normalWorld_,q)/sqrt(d2)*.75+.25,0.)*abs(L.w)/(d2+20.)*(L.w>0.?vec3(1.,.68,.38):vec3(1.,.55,.20)); } }
+ if(uN>.01){ vec2 da=max(a-31.6,0.),db=max(b-31.6,0.); float d1=min(length(da),length(db)); room+=uN*(1.-max(max(ins,hot),max(up_,low_)))*vec3(.059,.073,.104)*(.6+.4*dn);
+  room+=uN*(1.-ins)*exp(-d1*.19)*exp(-max(y-9.,0.)*.12)*vec3(.50,.36,.20)*(.45+.55*dn)*step(-.2,y);
+  for(int i=0;i<16;i++){ vec4 L=uL[i]; if(L.y<-900.) break; vec3 q=L.xyz-vWp; float d2=dot(q,q); if(d2>1300.) continue; float w=sat(1.-d2/1300.); room+=w*w*max(dot(normalWorld_,q)*inversesqrt(d2+.001)*.75+.25,0.)*abs(L.w)*1.5/(d2+16.)*(L.w>0.?vec3(1.,.68,.38):vec3(1.,.55,.20)); } }
  reflectedLight.indirectDiffuse+=diffuseColor.rgb*mix(1.,.55,metalnessFactor)*room*.62; reflectedLight.indirectSpecular+=mix(vec3(.02),diffuseColor.rgb,metalnessFactor)*room*.30;`;
 export function roomLit(m) { m.onBeforeCompile = s => { for (const k of ["uN", "uL", "uH", "uHd"]) s.uniforms[k] = uniforms[k]; s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uN; uniform vec4 uL[16],uH; uniform vec2 uHd; float sat(float x){return clamp(x,0.,1.);}").replace("#include <lights_fragment_end>", `#include <lights_fragment_end>\n{ vec3 vWp=(inverse(viewMatrix)*vec4(-vViewPosition,1.)).xyz; ${ROOM(1)} }}`); }; m.customProgramCacheKey = () => "wtc_people"; return m; }
 // building metal: the sun leaves a soft sheen, never a white blaze
@@ -160,7 +254,7 @@ export function material(name, tex) {
     m.onBeforeCompile = s => { s.uniforms.uN = uniforms.uN; s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform float uN;").replace("#include <emissivemap_fragment>", "totalEmissiveRadiance+=diffuseColor.rgb*uN*.16;"); }; m.customProgramCacheKey = () => "wtc_sign";      // the lamps of the plaza live in the other shader
   } else {
     const d = T[name]; if (!d) missing.add(name); const [body, metalness, o = {}] = d || [flat([.8, 0, .8], .5), 0];
-    m = new THREE.MeshStandardMaterial({ metalness, roughness: .5, transparent: !!o.glass, side: o.glass || o.cut ? THREE.DoubleSide : THREE.FrontSide, depthWrite: !o.glass, alphaTest: o.cut ? .4 : 0 }); if (name.startsWith("Paint")) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -8; }
+    m = new THREE.MeshStandardMaterial({ metalness, roughness: .5, transparent: !!o.glass, side: o.glass || o.cut || o.double ? THREE.DoubleSide : THREE.FrontSide, depthWrite: !o.glass, alphaTest: o.cut ? .4 : 0 }); if (name.startsWith("Paint")) { m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -8; }
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, uniforms);
       s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nattribute vec4 color; ${o.uv ? "attribute vec2 uv;" : ""} flat varying vec3 fC; flat varying float fA; flat varying float fS; varying vec2 vP; varying vec3 vL; varying vec3 vWp;`.replace("attribute vec2 uv;", "")).replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -176,6 +270,51 @@ export function material(name, tex) {
         .replace("#include <lights_fragment_end>",`#include <lights_fragment_end>
 ${ROOM(o.dim||1)}${SHEEN.has(name)||/Glass/.test(name)&&!o.glass?" { vec3 g=reflectedLight.directSpecular; float l=max(g.r,max(g.g,g.b)); reflectedLight.directSpecular=g*uSh/(uSh+l*"+(SHEEN.has(name)?"1.":".35")+"); }":""}}`)
         .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance+=S_.em;");
+      // The fountain receives a warm upward wash and cooler light from the sky.
+      if (name === "SphereBronze" || name === "SpherePatina" || name === "Water") {
+        const light = name === "Water"
+          ? "vec3(.15,.194,.215) * (1. - smoothstep(4.,10.,length(vP))) * (.16 + S_.ro * 3.)"
+          : "S_.c * vec3(1.,.70,.39) * (.095 + .69 * max(0.,dot(inverseTransformDirection(normal,viewMatrix),normalize(vec3(.45,-1.,.35)))))";
+        s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", `outgoingLight+=uN*${light};\n#include <opaque_fragment>`);
+      }
+      if (name === "BronzeMetal") {
+        // Satin finish on the low-rise spandrels and mullions.
+        s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", `
+          outgoingLight = totalDiffuse + totalEmissiveRadiance + totalSpecular * .24;
+          #include <opaque_fragment>`);
+      }
+      if (name === "PlazaFlag") {
+        s.fragmentShader = "#define WTC_SUN\nvec3 sunLight = vec3(0.);\nuniform sampler2D tFlag;\n" + s.fragmentShader.replace(
+          "#include <opaque_fragment>", `
+          // Matte fibres scatter light across creases. Use the shadowed
+          // directional light for transmission through the reverse side.
+          float nl = dot(normal,directionalLights[0].direction);
+          float through = .036 * (1. - abs(nl)) + .108 * max(0.,-nl);
+          outgoingLight = totalDiffuse + totalSpecular * .055 + S_.c * sunLight * through;
+          #include <opaque_fragment>`);
+      }
+      if (name === "DarkGlass") {
+        // Reproject the plaza capture onto the surrounding walls and paving.
+        // Keeping the reflection anchored at the hit makes it move with the viewer.
+        s.fragmentShader = "uniform vec3 uProbe;\n" + s.fragmentShader.replace("#include <opaque_fragment>", `
+        #ifdef USE_ENVMAP
+        {
+          vec3 eye = normalize(vWp-cameraPosition);
+          vec3 nw = inverseTransformDirection(normal, viewMatrix);
+          vec3 ray = reflect(eye,nw);
+          vec3 edge = mix(vec3(-4.,6.7,-95.),vec3(151.,147.,40.),step(vec3(0.),ray));
+          vec3 t = (edge-vWp)*sign(ray)/max(abs(ray),vec3(.00001));
+          float d = max(0.,min(t.x,min(t.y,t.z)));
+          vec3 dir = normalize(vWp + d*ray - uProbe);
+          dir = normalize(mix(ray,dir,smoothstep(0.,12.,d)));
+          vec3 plaza = textureLod(envMap,envMapRotation*dir,roughnessToMip(.17)).rgb;
+          float fr = .135 + .32*pow(1.-sat(dot(-eye,nw)),4.);
+          outgoingLight = totalEmissiveRadiance + totalDiffuse*.65 + totalSpecular*.13 + plaza*fr;
+        }
+        #endif
+        #include <opaque_fragment>`);
+      }
+      filterTower(name, s);
       if (o.glass) s.fragmentShader = s.fragmentShader.replace("#include <opaque_fragment>", "{float fr=pow(1.-abs(dot(normal,normalize(vViewPosition))),4.); diffuseColor.a=clamp(S_.a+.7*fr,0.,1.); outgoingLight=(totalDiffuse+totalSpecular/max(diffuseColor.a,.05));}\n#include <opaque_fragment>");
     }; m.customProgramCacheKey = () => "wtc_" + name;
   }

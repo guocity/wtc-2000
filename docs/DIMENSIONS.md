@@ -173,3 +173,15 @@ Rooms of 4, 5 and 6 WTC: see `HELPER_DIMENSIONS.md`. Most of 6 WTC and the layou
 | Crosswalks, median, paved ground at the World Financial Center | | C | Usual US widths |
 | Snow heaps | | C | Invented |
 | Office cubicle | 1.85 x 2.15 m | C | Usual size; layout estimated |
+
+## Browser rendering estimates
+
+| Item | Value | Grade | Basis |
+|---|---|---|---|
+| Plaza flags | 11 × 5.8 ft flat, lower fastening at 32 ft above the pole base | C | Existing `SM_FlagPole` in `source/blender/build_exterior.py`. The fabric, stitching and wind are visual estimates. |
+| First distant spire | (517.06, 303.84) → (503.47, 294.59), base at 250 m | C | Aligned to the stepped roof in `SM_City_Near5` |
+| Second distant spire | (700.53, 266.83) → (690, 259.16), base at 249 m | C | Same mesh alignment method |
+
+Spire coordinates are (X, Z) in renderer metres, with vertical Y. The browser moves the two groups in `SM_CityBridges` from their exported positions to the approximate roof centres and preserves the tip heights. These numbers describe the game mesh. Historical roof locations and elevations remain unverified.
+
+See [visual references and checks](REALISM.md) for the lighting and material assumptions.

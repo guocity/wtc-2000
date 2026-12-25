@@ -1,0 +1,7 @@
+# n8ao's postprocessing peer is provided by the esbuild alias to src/stub.js.
+autoInstallPeers: false
+peerDependencyRules:
+  ignoreMissing:
+    - postprocessing
+allowBuilds:
+  esbuild: false

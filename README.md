@@ -9,12 +9,12 @@ A free, walkable 1:1 recreation of the World Trade Center complex in New York as
 *Pictures from the Windows version. The browser game shows the same place with simpler light.*
 
 ## Play it on your computer
-You need [Node.js](https://nodejs.org) 20 or newer and a computer with a keyboard and mouse.
+You need [Node.js](https://nodejs.org) 20 or newer, [pnpm](https://pnpm.io/) 12.15.0 and a computer with a keyboard and mouse.
 
 ```
 cd source/web
-npm install
-node server.mjs --open
+pnpm install --frozen-lockfile
+pnpm start --open
 ```
 
 Your browser opens the game at `http://localhost:8123`. Add `--lan` so that others on your home network can join.
@@ -45,10 +45,10 @@ Your browser opens the game at `http://localhost:8123`. Add `--lan` so that othe
 | `docs` | Dimensions with confidence levels, and all sources |
 
 ## Change it
-- **Game code:** edit `source/web/src`, then `npm run build` in `source/web`.
+- **Game code:** edit `source/web/src`, then `pnpm run build` in `source/web`.
 - **Models:** edit `source/blender/wtc_parts.blend` in Blender 5.x, then
   `blender -b source/blender/wtc_parts.blend -P source/blender/export_web.py -- source/web/public`
-- **Room tests:** `node test_rooms.mjs` in `source/web`.
+- **Room tests:** `pnpm test` in `source/web`.
 
 **Limits, so you know before you start**
 - Pictures of the scanned furniture are not packed in the `.blend`, so those surfaces look plain or pink in Blender. The browser game has its own copies and looks right.
